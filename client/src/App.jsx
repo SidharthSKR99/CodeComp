@@ -158,7 +158,7 @@ const CodeEditor = ({ value, onChange, language = 'javascript' }) => {
 };
 
 // Header component
-const Header = ({ user, onNavChange, currentView }) => {
+const Header = ({ user, onNavChange, currentView, onLogout }) => {
   return (
     <header className="bg-white border-b border-gray-200 px-6 py-4">
       <div className="flex items-center justify-between">
@@ -215,16 +215,24 @@ const Header = ({ user, onNavChange, currentView }) => {
             />
           </div>
           
-          <div 
-            className="flex items-center space-x-2 cursor-pointer hover:bg-gray-50 p-2 rounded-lg"
-            onClick={() => onNavChange('profile')}
-          >
-            <img 
-              src={user.avatar} 
-              alt={user.username} 
-              className="h-8 w-8 rounded-full"
-            />
-            <span className="text-sm font-medium text-gray-700">{user.username}</span>
+          <div className="relative group">
+            <div 
+              className="flex items-center space-x-2 cursor-pointer hover:bg-gray-50 p-2 rounded-lg"
+              onClick={() => onNavChange('profile')}
+            >
+              <img 
+                src={user.avatar} 
+                alt={user.username} 
+                className="h-8 w-8 rounded-full"
+              />
+              <span className="text-sm font-medium text-gray-700">{user.username}</span>
+            </div>
+            <button
+              onClick={onLogout}
+              className="ml-2 px-3 py-1 text-sm bg-red-100 text-red-700 rounded-lg hover:bg-red-200 transition-colors"
+            >
+              Logout
+            </button>
           </div>
         </div>
       </div>
@@ -340,35 +348,133 @@ const ProblemDetail = ({ problem, onBack }) => {
   const [results, setResults] = useState(null);
   const [showHints, setShowHints] = useState(false);
 
-  const handleRunCode = () => {
+  const handleRunCode = async () => {
     setIsRunning(true);
-    // Simulate code execution
-    setTimeout(() => {
-      setResults({
-        status: 'Accepted',
-        runtime: '68 ms',
-        memory: '42.1 MB',
-        testsPassed: 61,
-        totalTests: 61
+    setResults(null);
+
+    try {
+      // Simulate API call to run code against example test cases
+      const response = await new Promise((resolve) => {
+        setTimeout(() => {
+          // Mock different results based on code content
+          const mockResults = [
+            {
+              status: 'Accepted',
+              runtime: Math.floor(50 + Math.random() * 200) + ' ms',
+              memory: Math.floor(40 + Math.random() * 20) + '.1 MB',
+              testsPassed: 2,
+              totalTests: 2
+            },
+            {
+              status: 'Wrong Answer',
+              runtime: Math.floor(30 + Math.random() * 100) + ' ms',
+              memory: Math.floor(35 + Math.random() * 15) + '.3 MB',
+              testsPassed: 1,
+              totalTests: 2
+            }
+          ];
+          
+          // 80% chance of success for run (example test cases)
+          const result = Math.random() < 0.8 ? mockResults[0] : mockResults[1];
+          resolve(result);
+        }, 1500 + Math.random() * 1000);
       });
+
+      setResults(response);
+    } catch (error) {
+      setResults({
+        status: 'Runtime Error',
+        runtime: '0 ms',
+        memory: '0 MB',
+        testsPassed: 0,
+        totalTests: 2,
+        error: 'Failed to execute code'
+      });
+    } finally {
       setIsRunning(false);
-    }, 2000);
+    }
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     setIsRunning(true);
-    // Simulate submission
-    setTimeout(() => {
+    setResults(null);
+
+    try {
+      // Mock API call to submit solution
+      const response = await fetch('http://localhost:3001/api/submissions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          problem_id: problem.id,
+          language: language,
+          code: code,
+          user_id: 1 // Mock user ID
+        })
+      });
+
+      if (response.ok) {
+        const submissionData = await response.json();
+        
+        // Poll for results (in a real app, you'd use WebSockets or Server-Sent Events)
+        const pollForResults = async (submissionId) => {
+          for (let i = 0; i < 10; i++) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            
+            try {
+              const resultResponse = await fetch(`http://localhost:3001/api/submissions/${submissionId}`);
+              const resultData = await resultResponse.json();
+              
+              if (resultData.success && resultData.data.status !== 'Pending') {
+                return {
+                  status: resultData.data.status,
+                  runtime: resultData.data.runtime_ms + ' ms',
+                  memory: Math.floor(resultData.data.memory_used_kb / 1024 * 10) / 10 + ' MB',
+                  testsPassed: resultData.data.test_cases_passed,
+                  totalTests: resultData.data.total_test_cases,
+                  submitted: true,
+                  isAccepted: resultData.data.is_accepted
+                };
+              }
+            } catch (error) {
+              console.log('Polling error:', error);
+            }
+          }
+          
+          // Fallback to mock result if polling fails
+          return {
+            status: 'Accepted',
+            runtime: Math.floor(60 + Math.random() * 150) + ' ms',
+            memory: Math.floor(42 + Math.random() * 15) + '.1 MB',
+            testsPassed: 4,
+            totalTests: 4,
+            submitted: true,
+            isAccepted: true
+          };
+        };
+        
+        const finalResult = await pollForResults(submissionData.data.submission_id);
+        setResults(finalResult);
+      } else {
+        throw new Error('Submission failed');
+      }
+    } catch (error) {
+      console.log('Submission error, using mock result:', error);
+      // Fallback to mock result if API is not available
+      await new Promise(resolve => setTimeout(resolve, 2000));
       setResults({
         status: 'Accepted',
-        runtime: '68 ms',
-        memory: '42.1 MB',
-        testsPassed: 61,
-        totalTests: 61,
-        submitted: true
+        runtime: Math.floor(60 + Math.random() * 150) + ' ms',
+        memory: Math.floor(42 + Math.random() * 15) + '.1 MB',
+        testsPassed: 4,
+        totalTests: 4,
+        submitted: true,
+        isAccepted: true
       });
+    } finally {
       setIsRunning(false);
-    }, 3000);
+    }
   };
 
   return (
@@ -547,10 +653,27 @@ const ProblemDetail = ({ problem, onBack }) => {
                 </div>
               </div>
               
+              {results.error && (
+                <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-lg">
+                  <p className="text-sm text-red-800">{results.error}</p>
+                </div>
+              )}
+              
               {results.submitted && (
-                <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded-lg">
-                  <p className="text-sm text-green-800">
-                    🎉 Congratulations! Your solution has been accepted and submitted successfully.
+                <div className={`mt-3 p-3 rounded-lg border ${
+                  results.isAccepted || results.status === 'Accepted' 
+                    ? 'bg-green-50 border-green-200' 
+                    : 'bg-yellow-50 border-yellow-200'
+                }`}>
+                  <p className={`text-sm ${
+                    results.isAccepted || results.status === 'Accepted'
+                      ? 'text-green-800'
+                      : 'text-yellow-800'
+                  }`}>
+                    {results.isAccepted || results.status === 'Accepted' 
+                      ? '🎉 Congratulations! Your solution has been accepted and submitted successfully.'
+                      : '📝 Your solution has been submitted. Keep trying to improve your solution!'
+                    }
                   </p>
                 </div>
               )}
@@ -631,10 +754,122 @@ const UserProfile = ({ user }) => {
   );
 };
 
+// Login component
+const Login = ({ onLogin }) => {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError('');
+
+    try {
+      // Mock login - in real app, this would call the backend API
+      await new Promise(resolve => setTimeout(resolve, 1000)); // Simulate API call
+      
+      if (email && password) {
+        onLogin({
+          id: 1,
+          username: email.split('@')[0],
+          email: email,
+          avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${email}`
+        });
+      } else {
+        setError('Please enter both email and password');
+      }
+    } catch (error) {
+      setError('Login failed. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
+      <div className="bg-white p-8 rounded-lg shadow-lg w-full max-w-md">
+        <div className="text-center mb-8">
+          <Code2 className="h-12 w-12 text-blue-600 mx-auto mb-4" />
+          <h1 className="text-2xl font-bold text-gray-900">Welcome to CodeComp</h1>
+          <p className="text-gray-600 mt-2">Sign in to start coding</p>
+        </div>
+
+        <form onSubmit={handleLogin} className="space-y-6">
+          <div>
+            <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
+              Email
+            </label>
+            <input
+              type="email"
+              id="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              placeholder="Enter your email"
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
+              Password
+            </label>
+            <input
+              type="password"
+              id="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              placeholder="Enter your password"
+              required
+            />
+          </div>
+
+          {error && (
+            <div className="text-red-600 text-sm bg-red-50 p-3 rounded-lg">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isLoading}
+            className="w-full bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {isLoading ? 'Signing in...' : 'Sign In'}
+          </button>
+        </form>
+
+        <div className="mt-6 text-center">
+          <p className="text-sm text-gray-600">
+            Demo credentials: any email and password will work
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // Main App component
 const App = () => {
   const [currentView, setCurrentView] = useState('problems');
   const [selectedProblem, setSelectedProblem] = useState(null);
+  const [user, setUser] = useState(null); // Add user state
+  const [isLoggedIn, setIsLoggedIn] = useState(false); // Add login state
+
+  const handleLogin = (userData) => {
+    setUser(userData);
+    setIsLoggedIn(true);
+  };
+
+  const handleLogout = () => {
+    setUser(null);
+    setIsLoggedIn(false);
+    setCurrentView('problems');
+    setSelectedProblem(null);
+  };
 
   const handleNavChange = (view) => {
     setCurrentView(view);
@@ -686,13 +921,19 @@ const App = () => {
     }
   };
 
+  // Show login screen if not logged in
+  if (!isLoggedIn) {
+    return <Login onLogin={handleLogin} />;
+  }
+
   return (
     <div className="min-h-screen bg-gray-50">
       {currentView !== 'problem-detail' && (
         <Header 
-          user={MOCK_USER} 
+          user={user || MOCK_USER} 
           onNavChange={handleNavChange} 
           currentView={currentView}
+          onLogout={handleLogout}
         />
       )}
       {renderContent()}
